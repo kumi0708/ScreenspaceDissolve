@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Screen Space Dissolve — no Unity</title>
+  <style>
+    :root{color-scheme:dark;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Hiragino Kaku Gothic ProN",Meiryo,sans-serif;background:#070b14;color:#e8f2ff}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 50% 40%,#15233a 0%,#090e19 52%,#050810 100%)}
+    main{width:min(1200px,100%);margin:auto;padding:25px clamp(16px,3vw,36px) 28px}
+    header{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:17px}h1{font-size:clamp(22px,3vw,34px);letter-spacing:.04em;margin:3px 0 5px;font-weight:680}p{margin:0;color:#8fa5bc;font-size:13px;line-height:1.6}.eyebrow{font-size:10px;letter-spacing:.23em;color:#70dafa;font-weight:700}.badge{border:1px solid #286075;color:#79d9f3;border-radius:4px;padding:8px 11px;font-size:10px;letter-spacing:.14em;white-space:nowrap;margin-top:7px}
+    .stage{position:relative;height:min(67vh,650px);min-height:430px;border:1px solid #263b51;border-radius:12px;overflow:hidden;background:#080e19;box-shadow:0 24px 65px #0008}canvas{width:100%;height:100%;display:block}.stage:after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,#b9eaff08 0px,#b9eaff08 1px,transparent 1px,transparent 4px);mix-blend-mode:screen}.stage-label{position:absolute;top:17px;left:20px;color:#8fb6cb;font-size:10px;letter-spacing:.18em}.stage-state{position:absolute;top:17px;right:20px;color:#79ddf8;font-size:10px;letter-spacing:.18em}
+    .controls{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin-top:16px}.button{background:#8ceeff;border:0;border-radius:6px;color:#06121c;padding:11px 19px;font:700 12px inherit;letter-spacing:.08em;cursor:pointer;box-shadow:0 0 20px #56dfff50}.button:hover{background:#c5f7ff}.button.secondary{background:#142638;color:#b7e3ed;border:1px solid #31576a;box-shadow:none}.group{display:flex;align-items:center;gap:9px;margin-left:auto;font-size:11px;color:#a2b8c8}.group label{white-space:nowrap}input[type=range]{accent-color:#7ce7fb;width:105px}select{background:#122236;color:#ddf6ff;border:1px solid #34536a;border-radius:5px;padding:8px;font-size:11px}.notes{display:flex;justify-content:space-between;gap:14px;margin-top:13px;color:#6f8ba2;font-size:11px;line-height:1.6}.notes span:last-child{text-align:right}
+    @media(max-width:700px){.stage{min-height:430px;height:62vh}.controls{gap:9px}.group{margin-left:0;width:100%;justify-content:space-between}.notes{display:block}.notes span{display:block}.notes span:last-child{text-align:left}}
+  </style>
+</head>
+<body>
+<main>
+  <header><div><div class="eyebrow">REALTIME GRAPHICS / WEB CANVAS</div><h1>Screen Space Dissolve</h1><p>画面上の色と透明度を粒に変換し、分解・移動・再集合を再現</p></div><div class="badge">NO UNITY · NO DEPENDENCIES</div></header>
+  <div class="stage"><canvas id="scene" aria-label="人物が粒子に分解して別の位置で再集合するアニメーション"></canvas><div class="stage-label">CAPTURE → DISSOLVE → TRANSFER → REASSEMBLE</div><div class="stage-state" id="state">READY</div></div>
+  <div class="controls"><button class="button" id="play">▶ 再生</button><button class="button secondary" id="reset">↺ リセット</button><div class="group"><label for="style">粒の表現</label><select id="style"><option value="cyan">光の粒</option><option value="ember">残り火</option><option value="ash">灰</option></select><label for="density">密度</label><input id="density" type="range" min="3" max="8" step="1" value="4"><span id="densityValue">4 px</span></div></div>
+  <div class="notes"><span>人物をオフスクリーンに描画 → 透明度でセルを抽出 → 粒を個別に更新</span><span>Space: 再生 / 一時停止　 R: リセット</span></div>
+</main>
+<script>
+(()=>{
+  const canvas=document.querySelector('#scene'),ctx=canvas.getContext('2d',{alpha:false});
+  const capture=document.createElement('canvas'),cctx=capture.getContext('2d',{willReadFrequently:true});
+  const play=document.querySelector('#play'),reset=document.querySelector('#reset'),style=document.querySelector('#style'),density=document.querySelector('#density'),densityValue=document.querySelector('#densityValue'),state=document.querySelector('#state');
+  const character=new Image();
+  let w=0,h=0,dpr=1,cells=[],sparks=[],phase=0,running=false,last=0,sourceX=0,targetX=0,cy=0,figureScale=1;
+  const DURATION=5.6, TAU=Math.PI*2;
+  const clamp=(x,a=0,b=1)=>Math.max(a,Math.min(b,x));
+  const smooth=x=>{x=clamp(x);return x*x*(3-2*x)};
+  const rand=n=>{let x=Math.sin(n*127.1+78.233)*43758.5453;return x-Math.floor(x)};
+  function resize(){const r=canvas.getBoundingClientRect();dpr=Math.min(devicePixelRatio||1,2);w=Math.round(r.width);h=Math.round(r.height);canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);sourceX=w*.30;targetX=w*.70;cy=h*.55;figureScale=Math.min(h/500,w/710,1.23);build()}
+  function drawFigure(g,cx,centerY,s){
+    if(!character.complete||!character.naturalWidth)return;
+    const height=450*s,width=height*character.naturalWidth/character.naturalHeight;
+    g.drawImage(character,cx-width/2,centerY-height/2,width,height);
+  }
+  function build(){capture.width=w;capture.height=h;cctx.clearRect(0,0,w,h);drawFigure(cctx,sourceX,cy,figureScale);const step=+density.value;densityValue.textContent=step+' px';const data=cctx.getImageData(0,0,w,h).data;cells=[];let n=0;for(let y=0;y<h;y+=step)for(let x=0;x<w;x+=step){const mx=Math.min(w-1,x+step/2|0),my=Math.min(h-1,y+step/2|0),i=(my*w+mx)*4;if(data[i+3]<85)continue;const seed=n++*2.03+x*.17+y*.19;cells.push({x,y,r:data[i],g:data[i+1],b:data[i+2],a:data[i+3]/255,seed,delay:clamp((cy+figureScale*220-y)/(figureScale*440))*.8+rand(seed)*.17,dx:(rand(seed+2)-.5)*220,dy:(rand(seed+4)-.5)*220,spin:(rand(seed+6)-.5)*4})}sparks=[];for(let i=0;i<160;i++)sparks.push({seed:i*9.3,x:rand(i+10)*w,y:rand(i+23)*h})}
+  function backdrop(t){ctx.fillStyle='#080e19';ctx.fillRect(0,0,w,h);const gl=ctx.createRadialGradient(w*.5,h*.55,10,w*.5,h*.55,w*.58);gl.addColorStop(0,'#1a2e47');gl.addColorStop(.6,'#0b1728');gl.addColorStop(1,'#070c16');ctx.fillStyle=gl;ctx.fillRect(0,0,w,h);
+    ctx.strokeStyle='#25445a';ctx.lineWidth=1;const floor=cy+figureScale*230;ctx.beginPath();ctx.moveTo(0,floor);ctx.lineTo(w,floor);ctx.stroke();ctx.strokeStyle='#183248';for(let i=-8;i<=8;i++){let x=w/2+i*w/12;ctx.beginPath();ctx.moveTo(x,floor);ctx.lineTo(w/2+(x-w/2)*1.7,h);ctx.stroke()}for(let j=1;j<=4;j++){let y=floor+(h-floor)*j*j/16;ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
+    for(const x of [sourceX,targetX]){let active=x===sourceX?1-smooth((t-1.1)/1.5):smooth((t-2.7)/1.4);ctx.save();ctx.globalAlpha=.18+active*.35;ctx.strokeStyle='#48c7e9';ctx.shadowColor='#47daff';ctx.shadowBlur=18;for(let k=0;k<3;k++){ctx.beginPath();ctx.ellipse(x,floor+4,figureScale*(68+k*13),figureScale*(14+k*3),0,0,TAU);ctx.stroke()}ctx.restore()}
+    const beam=ctx.createLinearGradient(0,cy-figureScale*260,0,floor);beam.addColorStop(0,'#72dfff00');beam.addColorStop(.5,'#72dfff0b');beam.addColorStop(1,'#72dfff02');ctx.fillStyle=beam;ctx.fillRect(sourceX-figureScale*85,cy-figureScale*260,figureScale*170,figureScale*490);
+    ctx.fillStyle='#75c6de';for(const p of sparks){const flicker=.2+.25*Math.sin(t*2+p.seed);ctx.globalAlpha=flicker;ctx.fillRect(p.x,p.y,1,1)}ctx.globalAlpha=1;
+    ctx.font='10px ui-monospace,monospace';ctx.fillStyle='#5f8da6';ctx.fillText('ORIGIN',sourceX-20,floor+35);ctx.fillText('DESTINATION',targetX-35,floor+35);
+  }
+  function render(){let t=phase;backdrop(t);const step=+density.value,mode=style.value;
+    const travel=smooth((t-1.55)/2.35),assemble=smooth((t-3.35)/1.45);let visible=0;
+    if(t<.42){ctx.drawImage(capture,0,0);state.textContent='READY · '+cells.length.toLocaleString()+' CELLS';return}
+    ctx.save();ctx.globalCompositeOperation='source-over';
+    for(const c of cells){const leave=.55+c.delay*1.36,arrive=3.4+c.delay*.91;let x=c.x,y=c.y,alpha=c.a,size=step+1,glow=0;
+      if(t>leave){const local=clamp((t-leave)/.55),move=smooth((t-leave)/Math.max(.1,arrive-leave));const arc=Math.sin(move*Math.PI);const stagger=smooth((t-leave)/2.5);x=c.x+(targetX-sourceX)*stagger+c.dx*arc+(rand(c.seed+7)-.5)*35*local*(1-assemble);y=c.y+c.dy*arc-78*arc-24*local*(1-assemble);size=step*(1+.55*arc);glow=arc*.85+Math.max(0,1-local)*.7;if(t>arrive){const settle=smooth((t-arrive)/.55);x+=(c.x+targetX-sourceX-x)*settle;y+=(c.y-y)*settle;size+=(step-size)*settle;glow*=1-settle}}
+      if(t<leave&&t>.35){const edge=1-Math.abs(t-leave)/.16;glow=Math.max(0,edge)}
+      if(mode==='ash'){alpha*=.75;glow*=.2}else if(mode==='ember'){glow*=.85}
+      if(t>5.25){x=c.x+targetX-sourceX;y=c.y;size=step;glow=0}
+      if(alpha<.05)continue;visible++;
+      ctx.globalAlpha=alpha;ctx.drawImage(capture,c.x,c.y,step,step,x,y,size,size);
+      if(t>leave&&mode!=='cyan'){ctx.globalAlpha=alpha*(mode==='ash'?.65:.4);ctx.fillStyle=mode==='ash'?'#5a6874':'#ff6b1c';ctx.fillRect(x,y,size,size)}
+      if(glow>.08&&rand(c.seed+11)>.55){ctx.globalCompositeOperation='lighter';ctx.globalAlpha=glow*(mode==='ash'?.07:.52);ctx.fillStyle=mode==='ember'?'#ff9a48':'#72e9ff';ctx.fillRect(x-size*.5,y-size*.5,size*2,size*2);ctx.globalCompositeOperation='source-over'}
+    }
+    ctx.restore();
+    let label=t<.45?'READY':t<2?'DISSOLVING':t<3.4?'TRANSFER':t<5.2?'REASSEMBLING':'COMPLETE';state.textContent=label+' · '+visible.toLocaleString()+' CELLS';
+    // A light bloom pass, limited to the moving phase.
+    if(t>.5&&t<5.1&&mode!=='ash'){const p=ctx.createRadialGradient(sourceX+(targetX-sourceX)*travel,cy-30,10,sourceX+(targetX-sourceX)*travel,cy-30,Math.min(w*.32,230));p.addColorStop(0,mode==='ember'?'#ff7a1826':'#59dfff21');p.addColorStop(1,'#00000000');ctx.fillStyle=p;ctx.fillRect(0,0,w,h)}
+  }
+  function tick(now){const dt=Math.min(.05,(now-last)/1000||0);last=now;if(running){phase+=dt;if(phase>=DURATION){phase=DURATION;running=false;play.textContent='▶ もう一度'}}render();requestAnimationFrame(tick)}
+  play.onclick=()=>{if(phase>=DURATION)phase=0;running=!running;play.textContent=running?'Ⅱ 一時停止':'▶ 再生'};
+  reset.onclick=()=>{running=false;phase=0;play.textContent='▶ 再生';render()};
+  density.oninput=()=>build();style.onchange=()=>render();
+  addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();play.click()}else if(e.key.toLowerCase()==='r'&&e.target.tagName!=='INPUT')reset.click()});
+  character.onload=()=>build();character.src='assets/traveler.png';
+  addEventListener('resize',resize);resize();requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
