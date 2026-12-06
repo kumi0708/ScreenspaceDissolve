@@ -18,14 +18,14 @@
 <main>
   <header><div><div class="eyebrow">REALTIME GRAPHICS / WEB CANVAS</div><h1>Screen Space Dissolve</h1><p>画面上の色と透明度を粒に変換し、分解・移動・再集合を再現</p></div><div class="badge">NO UNITY · NO DEPENDENCIES</div></header>
   <div class="stage"><canvas id="scene" aria-label="人物が粒子に分解して別の位置で再集合するアニメーション"></canvas><div class="stage-label">CAPTURE → DISSOLVE → TRANSFER → REASSEMBLE</div><div class="stage-state" id="state">READY</div></div>
-  <div class="controls"><button class="button" id="play">▶ 再生</button><button class="button secondary" id="reset">↺ リセット</button><div class="group"><label for="style">粒の表現</label><select id="style"><option value="cyan">光の粒</option><option value="ember">残り火</option><option value="ash">灰</option></select><label for="density">密度</label><input id="density" type="range" min="3" max="8" step="1" value="4"><span id="densityValue">4 px</span></div></div>
+  <div class="controls"><button class="button" id="play">▶ 再生</button><button class="button secondary" id="reset">↺ リセット</button><button class="button secondary" id="saveImage">↓ 画像保存</button><div class="group"><label for="style">粒の表現</label><select id="style"><option value="cyan">光の粒</option><option value="ember">残り火</option><option value="ash">灰</option></select><label for="density">密度</label><input id="density" type="range" min="3" max="8" step="1" value="4"><span id="densityValue">4 px</span></div></div>
   <div class="notes"><span>人物をオフスクリーンに描画 → 透明度でセルを抽出 → 粒を個別に更新</span><span>Space: 再生 / 一時停止　 R: リセット</span></div>
 </main>
 <script>
 (()=>{
   const canvas=document.querySelector('#scene'),ctx=canvas.getContext('2d',{alpha:false});
   const capture=document.createElement('canvas'),cctx=capture.getContext('2d',{willReadFrequently:true});
-  const play=document.querySelector('#play'),reset=document.querySelector('#reset'),style=document.querySelector('#style'),density=document.querySelector('#density'),densityValue=document.querySelector('#densityValue'),state=document.querySelector('#state');
+  const play=document.querySelector('#play'),reset=document.querySelector('#reset'),saveImage=document.querySelector('#saveImage'),style=document.querySelector('#style'),density=document.querySelector('#density'),densityValue=document.querySelector('#densityValue'),state=document.querySelector('#state');
   const character=new Image();
   let w=0,h=0,dpr=1,cells=[],sparks=[],phase=0,running=false,last=0,sourceX=0,targetX=0,cy=0,figureScale=1;
   const DURATION=5.6, TAU=Math.PI*2;
@@ -68,7 +68,9 @@
   function tick(now){const dt=Math.min(.05,(now-last)/1000||0);last=now;if(running){phase+=dt;if(phase>=DURATION){phase=DURATION;running=false;play.textContent='▶ もう一度'}}render();requestAnimationFrame(tick)}
   play.onclick=()=>{if(phase>=DURATION)phase=0;running=!running;play.textContent=running?'Ⅱ 一時停止':'▶ 再生'};
   reset.onclick=()=>{running=false;phase=0;play.textContent='▶ 再生';render()};
+  saveImage.onclick=()=>{const a=document.createElement('a');a.download=`screen-space-dissolve-${phase.toFixed(1)}s.png`;a.href=canvas.toDataURL('image/png');a.click()};
   density.oninput=()=>build();style.onchange=()=>render();
+  const frame=new URLSearchParams(location.search).get('frame');if(frame!==null)phase=clamp(Number(frame)||0,0,DURATION);
   addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();play.click()}else if(e.key.toLowerCase()==='r'&&e.target.tagName!=='INPUT')reset.click()});
   character.onload=()=>build();character.src='assets/traveler.png';
   addEventListener('resize',resize);resize();requestAnimationFrame(tick);
